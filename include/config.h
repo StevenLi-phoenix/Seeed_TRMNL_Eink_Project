@@ -4,7 +4,8 @@
 #define FW_MAJOR_VERSION 1
 #define FW_MINOR_VERSION 7
 // 1.7.2 (fork): no refresh timestamp in the bottom-right corner; the server
-// draws the time (top left, local timezone).
+// draws the time (top left, local timezone). From upstream usetrmnl/firmware:
+// #945 (OTA waits for the first byte), #833 (no crash logging without memory).
 // 1.7.1 (fork): security - TLS server certificates verified against the
 // embedded Mozilla CA bundle (was setInsecure), OTA only from https on the
 // API_BASE_URL host, recovery portal can't reset/repoint the device, bounded

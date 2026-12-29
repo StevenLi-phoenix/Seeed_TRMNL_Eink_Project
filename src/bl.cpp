@@ -1901,6 +1901,26 @@ static void resetDeviceCredentials(void)
  */
 static void checkAndPerformFirmwareUpdate(void)
 {
+  // Arduino 2's Update.writeStream() fails if the first byte isn't there
+  // within 1 s over TLS. Wait for it, and stop if the connection closes first.
+  auto waitForFirstByte = [](HTTPClient &https) -> bool
+  {
+    const uint32_t timeout_ms = 15000;
+    auto &stream = https.getStream();
+    uint32_t start_ms = millis();
+    while (stream.available() <= 0)
+    {
+      uint32_t waited_ms = millis() - start_ms;
+      bool connected = https.connected();
+      if (!connected || waited_ms >= timeout_ms)
+      {
+        Log_fatal("No firmware data after %u ms, %s", (unsigned)waited_ms, connected ? "timed out" : "connection closed");
+        return false;
+      }
+      delay(10);
+    }
+    return true;
+  };
 
   if (!url_is_trusted_firmware_source(binUrl, API_BASE_URL))
   {
@@ -1937,7 +1957,12 @@ static void checkAndPerformFirmwareUpdate(void)
                  Log.info("%s [%d]: Firmware update start\r\n", __FILE__, __LINE__);
                  showMessageWithLogo(FW_UPDATE);
 
-                 if (Update.writeStream(https->getStream()))
+                 if (!waitForFirstByte(*https))
+                 {
+                   Update.abort();
+                   showMessageWithLogo(FW_UPDATE_FAILED);
+                 }
+                 else if (Update.writeStream(https->getStream()))
                  {
                    if (Update.end(true))
                    {
@@ -1947,13 +1972,13 @@ static void checkAndPerformFirmwareUpdate(void)
                    }
                    else
                    {
-                     Log.fatal("%s [%d]: Firmware update failed!\r\n", __FILE__, __LINE__);
+                     Log.fatal("%s [%d]: Firmware update failed! %s\r\n", __FILE__, __LINE__, Update.errorString());
                      showMessageWithLogo(FW_UPDATE_FAILED);
                    }
                  }
                  else
                  {
-                   Log.fatal("%s [%d]: Write to firmware update stream failed!\r\n", __FILE__, __LINE__);
+                   Log.fatal("%s [%d]: Write to firmware update stream failed! %s\r\n", __FILE__, __LINE__, Update.errorString());
                    showMessageWithLogo(FW_UPDATE_FAILED);
                  }
                }
