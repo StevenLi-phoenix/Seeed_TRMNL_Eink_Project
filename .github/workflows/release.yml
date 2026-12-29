@@ -1,0 +1,115 @@
+name: release
+
+# Pushing a tag v<major>.<minor>.<patch> builds the 7.5" (OG) DIY Kit firmware and publishes it as a GitHub Release.
+# Run by hand it does everything but the Release, so a change to this file can be tried without a tag.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PIO_ENV: TRMNL_7inch5_OG_DIY_Kit
+  CHIP: esp32s3
+  # The app slot in min_spiffs.csv; an image past it cannot be installed over the air.
+  APP_SLOT_BYTES: 1900544 # 0x1D0000
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version the device reports comes from config.h: a tag that disagrees would publish a mislabelled image.
+      - name: Check the tag against the firmware version
+        id: version
+        run: |
+          part() { sed -n "s/^#define FW_$1_VERSION \([0-9][0-9]*\).*/\1/p" include/config.h; }
+          version="$(part MAJOR).$(part MINOR).$(part PATCH)"
+          echo "config.h says $version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error file=include/config.h::Tag $GITHUB_REF_NAME does not match firmware version $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+          key: ${{ runner.os }}-pio
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11" # ESP-IDF 4.4 pyparsing imports sre_constants (removed in newer Python)
+
+      - name: Install PlatformIO Core
+        run: pip install --upgrade platformio
+
+      - name: Test
+        run: pio test -e native
+
+      - name: Build
+        run: pio run -e "$PIO_ENV"
+
+      - name: Collect the images
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          app="trmnl-7.5-diy-kit-app-v$VERSION.bin"
+          merged="trmnl-7.5-diy-kit-merged-v$VERSION.bin"
+          mkdir dist
+          cp ".pio/build/$PIO_ENV/firmware.bin" "dist/$app"
+          bash scripts/merge_firmware.sh ".pio/build/$PIO_ENV" "dist/$merged"
+          size=$(stat -c %s "dist/$app")
+          if [ "$size" -gt "$APP_SLOT_BYTES" ]; then echo "::error::App image is $size bytes, the slot holds $APP_SLOT_BYTES"; exit 1; fi
+          grep -aqF "$VERSION" "dist/$app" || { echo "::error::The image does not contain version $VERSION"; exit 1; }
+          (cd dist && sha256sum -- *.bin | tee SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-images
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-images
+          path: dist
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          Firmware for the TRMNL 7.5" (OG) DIY Kit (XIAO ESP32-S3).
+
+          | File | Use |
+          | --- | --- |
+          | \`trmnl-7.5-diy-kit-app-v$VERSION.bin\` | Update. Keeps Wi-Fi and settings. This is also the image for an over-the-air update. |
+          | \`trmnl-7.5-diy-kit-merged-v$VERSION.bin\` | Fresh install at 0x0. Erases Wi-Fi and settings. |
+
+          Check downloads against \`SHA256SUMS\`.
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes

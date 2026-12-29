@@ -28,7 +28,7 @@ FASTEPD bbep;
 #include "wifi_connect_qr.h"
 #include "wifi_failed_qr.h"
 #include <ctype.h> //iscntrl()
-#include <time.h>  // strftime for the refresh timestamp overlay
+#include <time.h>
 #include <api-client/display.h>
 #include <trmnl_log.h>
 #include "png_flip.h"
@@ -622,39 +622,6 @@ static bool display_load_old_frame(uint8_t *old_image_buffer, int old_data_size)
  * @param reverse shows if the color scheme is reverse
  * @return none
  */
-/**
- * @brief Draw a small "MM-DD HH:MM" timestamp in the bottom-right corner of
- *        the current framebuffer so the user can tell how fresh the screen
- *        content is (stale content = WiFi/server trouble). Silently does
- *        nothing while the RTC has never been NTP-synced (fresh cold boot).
- *        Must be called after the frame content is in the framebuffer and
- *        before writePlane().
- */
-static void display_overlay_timestamp(void)
-{
-    struct tm timeinfo;
-    char szTime[20];
-    BB_RECT rect;
-
-    // Short timeout: RTC keeps time across deep sleep, so this returns
-    // instantly once the clock was ever synced; don't stall the cold boot.
-    if (!getLocalTime(&timeinfo, 50) || timeinfo.tm_year < (2025 - 1900))
-    {
-        Log_info("Timestamp overlay skipped: clock not synced yet");
-        return;
-    }
-    strftime(szTime, sizeof(szTime), "%m-%d %H:%M", &timeinfo);
-
-    bbep.setFont(nicoclean_8);
-    bbep.getStringBox(szTime, &rect);
-    int x = bbep.width() - rect.w - 12;
-    // White backing box so the stamp stays legible on top of any image
-    bbep.fillRect(x - 6, bbep.height() - rect.h - 12, rect.w + 18, rect.h + 12, BBEP_WHITE);
-    bbep.setTextColor(BBEP_BLACK, BBEP_WHITE);
-    bbep.setCursor(x, bbep.height() - 8);
-    bbep.print(szTime);
-}
-
 void display_show_image(uint8_t *image_buffer, int data_size, bool bWait, uint8_t *old_image_buffer, int old_data_size)
 
 {
@@ -692,8 +659,6 @@ void display_show_image(uint8_t *image_buffer, int data_size, bool bWait, uint8_
     if (isPNG == true && data_size < MAX_IMAGE_SIZE)
     {
         Log_info("Drawing PNG");
-        // PNG decode streams straight into the EPD plane (no framebuffer),
-        // so the refresh timestamp overlay is not possible on this path.
         iRefreshMode = png_to_epd(image_buffer, data_size);
     }
     else // uncompressed BMP or Group5 compressed image
@@ -724,16 +689,13 @@ void display_show_image(uint8_t *image_buffer, int data_size, bool bWait, uint8_
             bbep.setBuffer(image_buffer+62); // uncompressed 1-bpp bitmap
 #endif
         }
-        display_overlay_timestamp();
         bbep.writePlane(PLANE_0); // send image data to the EPD
         if (bIsRawBmp)
         {
-            // Flip the caller's buffer back to raw bottom-up orientation with
-            // the timestamp embedded, so the frame saved to /current.bmp (and
-            // later restored as /last.bmp into the EPD old plane) matches what
-            // the panel actually shows — otherwise partial refreshes would
-            // leave a ghost of the previous timestamp. Requires the caller to
-            // save the file AFTER this function returns.
+            // Flip the caller's buffer back to raw bottom-up orientation, the
+            // form saved to /current.bmp (and later restored as /last.bmp into
+            // the EPD old plane). Requires the caller to save the file AFTER
+            // this function returns.
             flip_image(image_buffer+62, bbep.width(), bbep.height(), false);
         }
         iRefreshMode = REFRESH_PARTIAL;
@@ -1021,7 +983,6 @@ void display_show_msg(uint8_t *image_buffer, MSG message_type)
     default:
         break;
     }
-    display_overlay_timestamp();
 #ifdef BB_EPAPER
     bbep.writePlane(PLANE_0);
     bbep.refresh(REFRESH_FULL, true);
@@ -1149,7 +1110,6 @@ void display_show_msg(uint8_t *image_buffer, MSG message_type, String friendly_i
         break;
     }
     Log_info("Start drawing...");
-    display_overlay_timestamp();
 #ifdef BB_EPAPER
     bbep.writePlane(PLANE_0);
     bbep.refresh(REFRESH_FULL, true);
@@ -1162,7 +1122,7 @@ void display_show_msg(uint8_t *image_buffer, MSG message_type, String friendly_i
 
 /**
  * @brief WiFi recovery-mode screen: hotspot instructions, battery gauge and
- *        estimated remaining runtime, plus the standard refresh timestamp.
+ *        estimated remaining runtime.
  *        See display.h for the contract; bl.cpp throttles redraws.
  */
 void display_show_recovery(uint8_t *image_buffer, int battery_pct, float voltage, float eta_days)
@@ -1235,8 +1195,6 @@ void display_show_recovery(uint8_t *image_buffer, int battery_pct, float voltage
     bbep.getStringBox(line4, &rect);
     bbep.setCursor((bbep.width() - rect.w) / 2, -1);
     bbep.print(line4);
-
-    display_overlay_timestamp();
 
 #ifdef BB_EPAPER
     bbep.writePlane(PLANE_0);
