@@ -1945,6 +1945,9 @@ static void checkAndPerformFirmwareUpdate(void)
                return false; // https is null here
              }
 
+             // HTTP/1.0 rules out chunked transfer encoding: Update.writeStream() reads
+             // the raw stream and would take the chunk framing for the image.
+             https->useHTTP10(true);
              int httpCode = https->GET();
              if (httpCode == HTTP_CODE_OK)
              {
