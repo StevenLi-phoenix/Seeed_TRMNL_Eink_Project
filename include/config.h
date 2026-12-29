@@ -3,6 +3,8 @@
 
 #define FW_MAJOR_VERSION 1
 #define FW_MINOR_VERSION 7
+// 1.7.2 (fork): no refresh timestamp in the bottom-right corner; the server
+// draws the time (top left, local timezone).
 // 1.7.1 (fork): security - TLS server certificates verified against the
 // embedded Mozilla CA bundle (was setInsecure), OTA only from https on the
 // API_BASE_URL host, recovery portal can't reset/repoint the device, bounded
@@ -14,7 +16,7 @@
 // The server sends 60 s refresh rates to >= 1.7.0 on external power.
 // (1.6.9: WiFi recovery portal + timestamps; 1.6.8: display.lishuyu.app +
 // real partial refresh.)
-#define FW_PATCH_VERSION 1
+#define FW_PATCH_VERSION 2
 
 // Helper macros for stringification
 #define STRINGIFY(x) #x
